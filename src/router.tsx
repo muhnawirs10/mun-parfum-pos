@@ -28,6 +28,7 @@ const ExpensesPage = page(() => import('@/features/expenses/expenses-page'), 'Ex
 const StaffPage = page(() => import('@/features/staff/staff-page'), 'StaffPage')
 const OutletsPage = page(() => import('@/features/outlets/outlets-page'), 'OutletsPage')
 const AttendancePage = page(() => import('@/features/attendance/attendance-page'), 'AttendancePage')
+const CustomersPage = page(() => import('@/features/customers/customers-page'), 'CustomersPage')
 const SettingsPage = page(() => import('@/features/settings/settings-page'), 'SettingsPage')
 
 const perms = (to: string): Permission[] | undefined => NAV_ITEMS.find((i) => i.to === to)?.permissions
@@ -68,6 +69,7 @@ export const routes: RouteObject[] = [
               { path: 'laporan', element: guarded('/laporan', ReportsPage) },
               { path: 'pengeluaran', element: guarded('/pengeluaran', ExpensesPage) },
               { path: 'stok', element: guarded('/stok', StockPage) },
+              { path: 'pelanggan', element: guarded('/pelanggan', CustomersPage) },
               { path: 'produk', element: guarded('/produk', ProductsPage) },
               { path: '*', element: <NotFoundPage /> },
             ],

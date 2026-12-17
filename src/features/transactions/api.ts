@@ -113,6 +113,10 @@ export interface SaleRequest {
   customerName: string | null
   note: string | null
   idempotencyKey: string
+  /** pelanggan terdaftar (kartu stempel); null = tanpa pelanggan */
+  customerId?: string | null
+  /** pakai hadiah 5 stempel */
+  redeemReward?: boolean
 }
 
 export interface SaleResponse {
@@ -122,6 +126,10 @@ export interface SaleResponse {
   change_amount: number
   amount_paid: number
   replayed: boolean
+  customer_id?: string | null
+  loyalty_stamp?: boolean
+  loyalty_reward?: number
+  stamps?: number | null
 }
 
 export async function createSale(client: SupabaseClient, r: SaleRequest) {
@@ -135,6 +143,7 @@ export async function createSale(client: SupabaseClient, r: SaleRequest) {
     p_payment_reference: r.reference,
     p_customer_name: r.customerName,
     p_note: r.note,
+    ...(r.customerId ? { p_customer_id: r.customerId, p_redeem_reward: !!r.redeemReward } : {}),
   })
   if (error) throw error
   return data as SaleResponse

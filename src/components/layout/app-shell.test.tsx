@@ -30,8 +30,8 @@ describe('App shell', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('semua halaman (10 wajib + Absensi) dapat dibuka', async () => {
-    expect(NAV_ITEMS).toHaveLength(11)
+  it('semua halaman (10 wajib + Absensi + Pelanggan) dapat dibuka', async () => {
+    expect(NAV_ITEMS).toHaveLength(12)
     for (const item of NAV_ITEMS) {
       const { unmount } = renderRoute(item.to, USERS.owner)
       expect((await screen.findAllByText(item.label)).length).toBeGreaterThan(0)

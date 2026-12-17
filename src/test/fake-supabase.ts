@@ -74,6 +74,9 @@ export interface FakeDb {
   staff: Row[]
   outlets: Row[]
   audit: Row[]
+  /** pelanggan: stamp_values = nilai parfum per stempel yang belum ditukar */
+  customers: Row[]
+  contacts: Row[]
 }
 
 export function seedDb(): FakeDb {
@@ -148,6 +151,8 @@ export function seedDb(): FakeDb {
               is_active: true,
             })),
       })),
+    customers: [],
+    contacts: [],
     audit: [
       { id: 'a1', created_at: '2026-11-21T15:11:00Z', action: 'create', entity: 'transactions', entity_id: 't1', details: { number: 'MP-TKL-20261121-0001', total: 20000 }, user_name: 'Kasir Satu', outlet_code: 'TKL' },
       { id: 'a2', created_at: '2026-11-21T09:00:00Z', action: 'update', entity: 'products', entity_id: 'p-1', details: { new: { name: 'VALENTINE / SCANDALOUS', sku: 'TKL-0001' } }, user_name: 'Nawir', outlet_code: 'TKL' },
@@ -258,7 +263,33 @@ export function createFakeSupabase(initialUser: FakeUser | null = null, db: Fake
     amount_paid: t.amount_paid,
     change_amount: t.change_amount,
     created_at: t.created_at,
+    customer_id: t.customer_id ?? null,
+    loyalty_stamp: !!t.loyalty_stamp,
+    loyalty_reward: t.loyalty_reward ?? 0,
+    stamps: t.customer_id ? card(db.customers.find((c) => c.id === t.customer_id)!).stamps : null,
   })
+
+  const normalizePhone = (raw: unknown) => {
+    let d = String(raw ?? '').replace(/\D/g, '')
+    if (d.startsWith('0')) d = '62' + d.slice(1)
+    else if (d.startsWith('8')) d = '62' + d
+    return /^62\d{8,13}$/.test(d) ? d : null
+  }
+  const loyalty = (c: Row) => {
+    const values = (c.stamp_values as number[] | undefined) ?? []
+    const reward = values.length >= 5 ? Math.round(values.slice(0, 5).reduce((a, b) => a + b, 0) / 5) : null
+    return { stamps: values.length, reward }
+  }
+  const card = (c: Row) => {
+    const tx = db.transactions.filter((t) => t.customer_id === c.id && t.status === 'completed')
+    return {
+      id: c.id, outlet_id: c.outlet_id, phone: c.phone, name: c.name, wa_consent: c.wa_consent, notes: c.notes ?? null,
+      is_active: c.is_active, created_at: c.created_at, ...loyalty(c), stamps_required: 5,
+      purchase_count: (c.seed_purchases as number | undefined) ?? tx.length,
+      last_purchase_date: (c.last_date as string | undefined) ?? (tx.length ? '2026-11-21' : null),
+    }
+  }
+  const denied = (perm: string) => ({ data: null, error: { code: '42501', message: `Akses ditolak: izin ${perm} diperlukan` } })
 
   const sessionJson = (s: Row) => {
     const tx = db.transactions.filter((t) => t.status === 'completed' && t.cash_session_id === s.id)
@@ -431,6 +462,107 @@ export function createFakeSupabase(initialUser: FakeUser | null = null, db: Fake
           Object.assign(s, { status: 'closed', closed_at: '2026-11-21T14:00:00Z', counted_cash: Number(args.p_counted_cash), expected_cash_final: j.expected_cash, cash_difference: Number(args.p_counted_cash) - Number(j.expected_cash) })
           return { data: sessionJson(s), error: null }
         }
+        case 'find_customer': {
+          if (!perms(args.p_outlet_id).some((p) => p === 'pos.sell' || p === 'customers.manage')) return denied('pos.sell')
+          const phone = normalizePhone(args.p_phone)
+          if (!phone) return { data: null, error: { code: '22023', message: 'Nomor WA tidak valid (contoh: 0812 3456 7890)' } }
+          const c = db.customers.find((x) => x.outlet_id === args.p_outlet_id && x.phone === phone && x.is_active)
+          return { data: c ? card(c) : null, error: null }
+        }
+        case 'save_customer': {
+          const phone = normalizePhone(args.p_phone)
+          if (!phone) return { data: null, error: { code: '22023', message: 'Nomor WA tidak valid (contoh: 0812 3456 7890)' } }
+          if (args.p_wa_consent == null) return { data: null, error: { code: '22023', message: 'Tanyakan dulu apakah pelanggan mau dikabari lewat WA' } }
+          if (args.p_customer_id) {
+            if (!perms(args.p_outlet_id).includes('customers.manage')) return denied('customers.manage')
+            const c = db.customers.find((x) => x.id === args.p_customer_id)!
+            Object.assign(c, { phone, name: args.p_name, wa_consent: args.p_wa_consent, notes: args.p_notes ?? null })
+            return { data: card(c), error: null }
+          }
+          if (!perms(args.p_outlet_id).some((p) => p === 'pos.sell' || p === 'customers.manage')) return denied('pos.sell')
+          const dup = db.customers.find((x) => x.outlet_id === args.p_outlet_id && x.phone === phone && x.is_active)
+          if (dup) return { data: null, error: { code: '23505', message: `Nomor ${phone} sudah terdaftar atas nama ${dup.name}` } }
+          const c: Row = {
+            id: `cu-${db.customers.length + 1}`, outlet_id: args.p_outlet_id, phone, name: args.p_name, wa_consent: args.p_wa_consent,
+            notes: args.p_notes ?? null, is_active: true, created_at: '2026-11-21T15:00:00Z', stamp_values: [],
+          }
+          db.customers.push(c)
+          return { data: card(c), error: null }
+        }
+        case 'set_customer_active': {
+          const c = db.customers.find((x) => x.id === args.p_customer_id)!
+          if (!perms(c.outlet_id).includes('customers.manage')) return denied('customers.manage')
+          c.is_active = args.p_is_active
+          return { data: null, error: null }
+        }
+        case 'list_customers': {
+          if (!perms(args.p_outlet_id).includes('customers.manage')) return denied('customers.manage')
+          const q = String(args.p_search ?? '').toLowerCase()
+          return {
+            data: db.customers
+              .filter((c) => c.outlet_id === args.p_outlet_id && c.is_active)
+              .filter((c) => !q || String(c.name).toLowerCase().includes(q) || String(c.phone).includes(q.replace(/\D/g, '') || '#'))
+              .map((c) => ({ ...card(c), visit_days: 1, first_date: null, avg_interval_days: c.avg_interval_days ?? null, total_spent: c.total_spent ?? 0, favorite_product: c.favorite_product ?? null, last_contact_at: null, last_contact_kind: null })),
+            error: null,
+          }
+        }
+        case 'get_customer_detail': {
+          const c = db.customers.find((x) => x.id === args.p_customer_id)!
+          if (!perms(c.outlet_id).includes('customers.manage')) return denied('customers.manage')
+          const tx = db.transactions.filter((t) => t.customer_id === c.id && t.status === 'completed').reverse()
+          return {
+            data: { ...card(c), transactions: tx.map((t) => ({ id: t.id, number: t.number, business_date: t.business_date, total: t.total, loyalty_stamp: t.loyalty_stamp, loyalty_reward: t.loyalty_reward, items: (t.items as Row[]).map((i) => i.product_name).join(', ') })) },
+            error: null,
+          }
+        }
+        case 'get_repeat_reminders': {
+          if (!perms(args.p_outlet_id).includes('customers.manage')) return denied('customers.manage')
+          const today = Date.parse('2026-11-21')
+          const rows = db.customers
+            .filter((c) => c.outlet_id === args.p_outlet_id && c.is_active && c.last_date)
+            .map((c) => {
+              const interval = c.avg_interval_days == null ? Number(args.p_default_days ?? 30) : Math.max(Math.round(Number(c.avg_interval_days)), 7)
+              const due = Date.parse(String(c.last_date)) + interval * 86400000
+              return { c, interval, due, overdue: Math.round((today - due) / 86400000) }
+            })
+            .filter((r) => r.due <= today)
+          return {
+            data: {
+              today: '2026-11-21',
+              hidden_no_consent: rows.filter((r) => !r.c.wa_consent).length,
+              items: rows
+                .filter((r) => r.c.wa_consent)
+                .sort((a, b) => b.overdue - a.overdue)
+                .map((r) => ({
+                  ...card(r.c), visit_days: 1, last_date: r.c.last_date, interval_days: r.interval, interval_estimated: r.c.avg_interval_days == null,
+                  due_date: new Date(r.due).toISOString().slice(0, 10), days_overdue: r.overdue, favorite_product: r.c.favorite_product ?? null,
+                  reminded_at: db.contacts.filter((x) => x.customer_id === r.c.id && x.kind === 'reminder').slice(-1)[0]?.created_at ?? null,
+                })),
+            },
+            error: null,
+          }
+        }
+        case 'list_promo_targets': {
+          if (!perms(args.p_outlet_id).includes('customers.manage')) return denied('customers.manage')
+          const base = db.customers.filter((c) => c.outlet_id === args.p_outlet_id && c.is_active && card(c).purchase_count >= Number(args.p_min_purchases ?? 0))
+          return {
+            data: {
+              today: '2026-11-21',
+              hidden_no_consent: base.filter((c) => !c.wa_consent).length,
+              items: base
+                .filter((c) => c.wa_consent)
+                .map((c) => ({ ...card(c), last_date: c.last_date ?? null, favorite_product: c.favorite_product ?? null, days_since: null, promo_sent_at: db.contacts.filter((x) => x.customer_id === c.id && x.kind === 'promo').slice(-1)[0]?.created_at ?? null })),
+            },
+            error: null,
+          }
+        }
+        case 'log_customer_contact': {
+          const c = db.customers.find((x) => x.id === args.p_customer_id)!
+          if (!perms(c.outlet_id).includes('customers.manage')) return denied('customers.manage')
+          if (!c.wa_consent) return { data: null, error: { code: '22023', message: 'Pelanggan ini tidak setuju dikabari lewat WA' } }
+          db.contacts.push({ customer_id: c.id, kind: args.p_kind, message: args.p_message, created_at: '2026-11-21T16:00:00Z' })
+          return { data: null, error: null }
+        }
         case 'create_sale': {
           const existing = db.transactions.find((t) => t.idempotency_key === args.p_idempotency_key)
           if (existing) return { data: { ...saleResult(existing), replayed: true }, error: null }
@@ -444,10 +576,20 @@ export function createFakeSupabase(initialUser: FakeUser | null = null, db: Fake
               return { data: null, error: { code: 'P0001', hint: 'INSUFFICIENT_STOCK', message: `Stok ${p.name} tidak cukup (tersedia ${p.current_stock}, dibutuhkan ${need.get(p.id as string)})` } }
             }
           }
-          const r = calcSale(
-            items.map((i, k) => ({ price: String(prods[k].sell_price), cost: String(prods[k].cost_price), qty: i.quantity, discount: i.discount_amount })),
-            String(args.p_discount_amount ?? '0'),
-          )
+          const saleLines = items.map((i, k) => ({ price: String(prods[k].sell_price), cost: String(prods[k].cost_price), qty: i.quantity, discount: i.discount_amount }))
+          const manual = Number(args.p_discount_amount ?? 0)
+          const base = calcSale(saleLines, String(manual))
+          const customer = args.p_customer_id ? db.customers.find((c) => c.id === args.p_customer_id) : undefined
+          const perfume = base.lines.reduce((n, l, k) => n + (prods[k].unit === 'ML' ? l.total.toNumber() : 0), 0)
+          let reward = 0
+          let stamp = false
+          if (customer && args.p_redeem_reward) {
+            const cap = loyalty(customer).reward
+            if (cap == null) return { data: null, error: { code: 'P0001', message: 'Stempel pelanggan belum 5' } }
+            reward = Math.min(cap, perfume, base.subtotal.toNumber() - manual)
+            if (reward <= 0) return { data: null, error: { code: 'P0001', message: 'Hadiah stempel hanya untuk parfum (ml)' } }
+          } else if (customer && perfume > 0) stamp = true
+          const r = calcSale(saleLines, String(manual + reward))
           const total = r.total.toNumber()
           const cash = args.p_payment_method === 'cash'
           const received = cash ? Number(args.p_amount_received) : total
@@ -456,7 +598,8 @@ export function createFakeSupabase(initialUser: FakeUser | null = null, db: Fake
           const n = db.transactions.length + 1
           const t: Row = {
             id: `t-${n}`, number: `MP-TKL-20261121-${String(n).padStart(4, '0')}`, business_date: '2026-11-21', created_at: '2026-11-21T15:30:00Z',
-            status: 'completed', customer_name: args.p_customer_name ?? null, note: args.p_note ?? null,
+            status: 'completed', customer_name: args.p_customer_name ?? customer?.name ?? null, note: args.p_note ?? null,
+            customer_id: customer?.id ?? null, loyalty_stamp: stamp, loyalty_reward: reward,
             subtotal: r.subtotal.toNumber(), item_discount_total: r.itemDiscountTotal.toNumber(), discount_amount: r.transactionDiscount.toNumber(),
             total, item_count: items.length, payment_method: args.p_payment_method, amount_paid: received, change_amount: received - total,
             cost_total: r.costTotal.toNumber(), gross_profit: r.grossProfit.toNumber(), idempotency_key: args.p_idempotency_key,
@@ -469,6 +612,8 @@ export function createFakeSupabase(initialUser: FakeUser | null = null, db: Fake
               discount_amount: r.lines[k].discount.toNumber(), total: r.lines[k].total.toNumber(), gross_profit: r.lines[k].grossProfit.toNumber(),
             })),
           }
+          if (customer && reward > 0) customer.stamp_values = ((customer.stamp_values as number[]) ?? []).slice(5)
+          if (customer && stamp) customer.stamp_values = [...((customer.stamp_values as number[]) ?? []), perfume]
           db.transactions.push(t)
           return { data: { ...saleResult(t), replayed: false }, error: null }
         }

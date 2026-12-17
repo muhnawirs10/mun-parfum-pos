@@ -126,12 +126,18 @@ export function PosPage() {
         customerName: snapshot.customerName.trim() || null,
         note: snapshot.note.trim() || null,
         idempotencyKey: snapshot.checkoutKey,
+        customerId: snapshot.customer?.id ?? null,
+        redeemReward: snapshot.redeem,
       })
       // Hanya setelah server mengonfirmasi: kosongkan keranjang & tampilkan struk
       cartStore.clear(outletId)
       setPayOpen(false)
       setMobileCart(false)
       setSuccessId(r.id)
+      if (snapshot.customer) {
+        if (Number(r.loyalty_reward ?? 0) > 0) toast.success(`Hadiah stempel ${snapshot.customer.name} terpakai, sisa stempel ${r.stamps ?? 0}/${snapshot.customer.stampsRequired}`)
+        else if (r.loyalty_stamp) toast.success(`Stempel ${snapshot.customer.name}: ${r.stamps ?? '?'}/${snapshot.customer.stampsRequired}`)
+      }
     } catch (err) {
       setPayError(saleErrorMessage(err))
     }

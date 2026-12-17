@@ -15,6 +15,7 @@ export const PERMISSIONS = [
   'settings.manage',
   'audit.view',
   'attendance.manage',
+  'customers.manage',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -65,6 +66,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'settings.manage': 'Mengubah pengaturan outlet',
   'audit.view': 'Melihat riwayat audit',
   'attendance.manage': 'Mengelola absensi (rekap, izin, HP, lokasi)',
+  'customers.manage': 'Mengelola pelanggan (data, pengingat, promo WA)',
 }
 
 /**

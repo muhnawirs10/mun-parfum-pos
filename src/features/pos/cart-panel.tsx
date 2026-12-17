@@ -1,7 +1,11 @@
 import { useState } from 'react'
-import { Minus, Plus, ShoppingCart, Trash2, WifiOff } from 'lucide-react'
+import { Gift, Minus, Plus, ShoppingCart, Trash2, UserRound, WifiOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { CustomerPickerDialog } from '@/features/customers/customer-picker'
+import { StampDots } from '@/features/customers/stamp-dots'
+import { formatPhone } from '@/lib/phone'
 import { Decimal } from '@/lib/decimal'
 import { formatNumber, formatRupiah, UNIT_LABEL } from '@/lib/format'
 import { parseMoneyInput } from '@/lib/input'
@@ -20,9 +24,12 @@ export function CartPanel({
   onEditLine: (line: CartLine) => void
   onPay: () => void
 }) {
-  const { result, error } = cartTotals(cart)
+  const { result, error, reward, earnsStamp } = cartTotals(cart)
   const count = cart.lines.length
   const [discountError, setDiscountError] = useState<string>()
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const manualDiscount = result ? result.transactionDiscount.sub(reward) : Decimal.zero
+  const c = cart.customer
   const applyDiscount = (v: string) => {
     const d = v.trim() === '' ? Decimal.zero : parseMoneyInput(v)
     if (!d) return setDiscountError('Diskon tidak valid (contoh: 2.000)')
@@ -83,6 +90,48 @@ export function CartPanel({
 
       {count > 0 && (
         <div className="space-y-3 border-t p-4">
+          {c ? (
+            <div className="space-y-2 rounded-xl border p-3" data-testid="cart-customer">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold leading-tight">{c.name}</p>
+                  <p className="text-xs text-muted-foreground">{formatPhone(c.phone)}</p>
+                </div>
+                <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => cartStore.setCustomer(outletId, null)} aria-label="Lepas pelanggan">
+                  <X />
+                </Button>
+              </div>
+              <StampDots stamps={c.stamps} required={c.stampsRequired} />
+              {c.reward != null && c.stamps >= c.stampsRequired ? (
+                <label className="flex items-center justify-between gap-3 rounded-lg bg-success/10 p-2 text-sm font-semibold text-success">
+                  <span className="flex items-center gap-2">
+                    <Gift className="h-4 w-4 shrink-0" /> Pakai parfum gratis (maks {formatRupiah(c.reward)})
+                  </span>
+                  <Switch checked={cart.redeem} onCheckedChange={(v) => cartStore.setRedeem(outletId, v)} aria-label="Pakai hadiah stempel" />
+                </label>
+              ) : null}
+              {earnsStamp && <p className="text-xs text-muted-foreground">Transaksi ini menambah 1 stempel.</p>}
+              {cart.redeem && <p className="text-xs text-muted-foreground">Gratis untuk parfum saja, botol tetap dibayar. Pakai hadiah tidak menambah stempel.</p>}
+            </div>
+          ) : (
+            <Button variant="outline" className="w-full" onClick={() => setPickerOpen(true)}>
+              <UserRound /> Pelanggan (kartu stempel)
+            </Button>
+          )}
+          <CustomerPickerDialog
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            onPick={(x) =>
+              cartStore.setCustomer(outletId, {
+                id: x.id,
+                name: x.name,
+                phone: x.phone,
+                stamps: x.stamps,
+                stampsRequired: x.stamps_required,
+                reward: x.reward == null ? null : String(x.reward),
+              })
+            }
+          />
           <div className="grid grid-cols-2 gap-2">
             <Input
               aria-label="Diskon transaksi"
@@ -107,10 +156,16 @@ export function CartPanel({
                 <span className="text-muted-foreground">Subtotal</span>
                 <span className="tabular-nums">{formatRupiah(result.subtotal.toString())}</span>
               </div>
-              {!result.transactionDiscount.isZero() && (
+              {!manualDiscount.isZero() && (
                 <div className="flex justify-between text-destructive">
                   <span>Diskon transaksi</span>
-                  <span className="tabular-nums">−{formatRupiah(result.transactionDiscount.toString())}</span>
+                  <span className="tabular-nums">−{formatRupiah(manualDiscount.toString())}</span>
+                </div>
+              )}
+              {!reward.isZero() && (
+                <div className="flex justify-between text-success" data-testid="cart-reward">
+                  <span>Hadiah 5 stempel</span>
+                  <span className="tabular-nums">−{formatRupiah(reward.toString())}</span>
                 </div>
               )}
               <div className="flex justify-between text-lg font-bold">

@@ -58,3 +58,52 @@ describe('CartStore', () => {
     expect(s.get('mks').lines).toHaveLength(0)
   })
 })
+
+describe('Kartu stempel di keranjang', () => {
+  const customer = { id: 'cu-1', name: 'Rina', phone: '6281234567890', stamps: 5, stampsRequired: 5, reward: '30000' }
+
+  it('pelanggan dengan parfum mendapat stempel; botol saja tidak', () => {
+    const s = new CartStore()
+    s.add('o', { productId: 'b', name: 'Botol 30ml', sku: 'B', unit: 'PCS', price: '5000', qty: '1' })
+    s.setCustomer('o', { ...customer, stamps: 2, reward: null })
+    expect(cartTotals(s.get('o')).earnsStamp).toBe(false)
+    s.add('o', { productId: 'v', name: 'Valentine', sku: 'V', unit: 'ML', price: '2000', qty: '30' })
+    expect(cartTotals(s.get('o')).earnsStamp).toBe(true)
+    expect(s.get('o').customerName).toBe('Rina')
+  })
+
+  it('hadiah memotong parfum saja (botol tetap dibayar), dibatasi nilai hadiah', () => {
+    const s = new CartStore()
+    s.add('o', { productId: 'v', name: 'Valentine', sku: 'V', unit: 'ML', price: '2000', qty: '30' }) // 60.000
+    s.add('o', { productId: 'b', name: 'Botol 30ml', sku: 'B', unit: 'PCS', price: '5000', qty: '1' })
+    s.setCustomer('o', customer)
+    const key = s.get('o').checkoutKey
+    s.setRedeem('o', true)
+    expect(s.get('o').checkoutKey).not.toBe(key)
+    let t = cartTotals(s.get('o'))
+    expect(t.reward.toString()).toBe('30000')
+    expect(t.earnsStamp).toBe(false)
+    expect(t.result!.total.toString()).toBe('35000')
+
+    // parfum lebih murah dari hadiah: gratis parfumnya saja, botol tetap Rp5.000
+    s.updateLine('o', s.get('o').lines[0].key, { qty: '10' })
+    t = cartTotals(s.get('o'))
+    expect(t.reward.toString()).toBe('20000')
+    expect(t.result!.total.toString()).toBe('5000')
+  })
+
+  it('hadiah tanpa parfum ditolak; lepas pelanggan mematikan hadiah', () => {
+    const s = new CartStore()
+    s.add('o', { productId: 'b', name: 'Botol 30ml', sku: 'B', unit: 'PCS', price: '5000', qty: '1' })
+    s.setCustomer('o', customer)
+    s.setRedeem('o', true)
+    expect(cartTotals(s.get('o')).error).toMatch(/hanya untuk parfum/)
+    s.setCustomer('o', null)
+    expect(s.get('o').redeem).toBe(false)
+    expect(cartTotals(s.get('o')).error).toBeNull()
+    // belum 5 stempel: tidak bisa dipakai
+    s.setCustomer('o', { ...customer, stamps: 3, reward: null })
+    s.setRedeem('o', true)
+    expect(s.get('o').redeem).toBe(false)
+  })
+})
